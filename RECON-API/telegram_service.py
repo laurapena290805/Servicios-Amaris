@@ -3,9 +3,6 @@ import time
 import threading
 import requests
 
-BOT_TOKEN    = "8664736555:AAHAsO7y_geVDrA1XoPmLHEP5IxKau9E2ow"
-BOT_USERNAME = "Amaris_alerts_bot"
-
 _API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}" if BOT_TOKEN else None
 _configured = bool(BOT_TOKEN and BOT_USERNAME)
 
