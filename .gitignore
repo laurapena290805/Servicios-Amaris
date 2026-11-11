@@ -1,0 +1,28 @@
+# Entornos virtuales y cachés
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Secretos: nunca a git
+.env
+config_local.bat
+serviceAccountKey.json
+
+# Datos de entrenamiento (pesan mucho y no se despliegan)
+fer_data/
+ravdess_data/
+ENTRENAMIENTO/
+
+# Programas de Windows que no sirven en Linux
+ffmpeg.exe
+ffprobe.exe
+
+# Lo que se genera al desplegar
+frontend-build/
+
+# Registros y archivos del sistema o del editor
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
