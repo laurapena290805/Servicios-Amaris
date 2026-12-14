@@ -6,3 +6,4 @@ h5py==3.10.0
 protobuf==4.25.3
 librosa==0.10.2.post1
 soundfile
+pydub
