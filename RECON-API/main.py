@@ -14,7 +14,6 @@ ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").spl
 
 @asynccontextmanager
 async def lifespan(_app):
-    # Al arrancar: el bot de Telegram empieza a escuchar las activaciones de los contactos.
     telegram_service.start_polling_in_background()
     yield
 
@@ -39,8 +38,7 @@ def get_current_uid(authorization: Optional[str] = Header(None)) -> str:
 class AlertRequest(BaseModel):
     lat: Optional[float] = None      
     lng: Optional[float] = None     
-    kind: Optional[str] = "sos"    
-
+    kind: Optional[str] = "sos"     
 
 class RegisterProfileRequest(BaseModel):
     name: str
@@ -72,7 +70,7 @@ class NewConversationRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "api"}
+    return {"status": "ok", "service": "api", "cors_origins": ALLOWED_ORIGINS}
 
 
 @app.post("/register")
@@ -106,7 +104,6 @@ def get_contacts(uid: str = Depends(get_current_uid)):
 def remove_contact(contact_id: str, uid: str = Depends(get_current_uid)):
     fs.delete_emergency_contact(uid, contact_id)
     return {"status": "deleted"}
-
 
 @app.get("/conversations")
 def list_conversations(uid: str = Depends(get_current_uid)):
@@ -161,39 +158,56 @@ def trigger_alert_manual(req: AlertRequest, uid: str = Depends(get_current_uid))
     return _fire_emergency_alert(uid, alert_type=alert_type, lat=req.lat, lng=req.lng)
 
 
+def _location_line(maps_link: str) -> str:
+    if maps_link:
+        return f"\n\n📍 Ubicación: {maps_link}"
+    return ("\n\n📍 Ubicación: no disponible (la usuaria no compartió el permiso de ubicación "
+            "o su dispositivo no pudo obtenerla). Intenta comunicarte con ella.")
+
+
+def _display_name(uid: str, profile: dict) -> str:
+    """Nombre de la usuaria: perfil de Firestore; si falta, el nombre de su cuenta; si no, su correo."""
+    if (profile.get("name") or "").strip():
+        return profile["name"].strip()
+    try:
+        u = firebase_auth.get_user(uid)
+        if (u.display_name or "").strip():
+            return u.display_name.strip()
+        if u.email:
+            return u.email.split("@")[0]
+    except Exception:
+        pass
+    return "Una usuaria"
+
+
 def _build_alert_text(user_name: str, custom_message: str, maps_link: str,
                       alert_type: str = "manual") -> str:
     if alert_type == "crisis":
-        
         text = (f"💜 AVISO DE ACOMPAÑAMIENTO\n\n{user_name} expresó que está pasando por un momento muy "
                 f"difícil emocionalmente y pidió que te avisáramos. Por favor comunícate con ella ahora "
                 f"(llámala o ve a verla). Si hay riesgo inmediato, llama a la Línea 123. "
                 f"También existe la Línea 106 de orientación en salud mental.")
-        if maps_link:
-            text += f"\n\nÚltima ubicación conocida: {maps_link}"
-        return text
+        return text + _location_line(maps_link)
     body = (custom_message or "").strip() or (
         f"{user_name} activó una señal de auxilio a través de la plataforma "
         f"y podría necesitar ayuda urgente. Por favor intenta contactarla ahora mismo."
     )
-    text = f"🆘 ALERTA DE EMERGENCIA\n\n{body}"
-    if maps_link:
-        text += f"\n\nÚltima ubicación conocida: {maps_link}"
-    return text
+    text = f"🆘 ALERTA DE EMERGENCIA\nDe: {user_name}\n\n{body}"
+    return text + _location_line(maps_link)
 
 
 def _fire_emergency_alert(uid: str, alert_type: str,
                            lat: float = None, lng: float = None,
                            emotion_context: dict = None):
     profile = fs.get_user_profile(uid) or {}
-    user_name = profile.get("name", "Una usuaria")
+    user_name = _display_name(uid, profile)
     contacts = fs.list_emergency_contacts(uid)
 
     if not contacts:
         return {"signal_detected": True, "alert_sent": False,
                 "reason": "No hay contactos de emergencia registrados"}
 
-    maps_link = f"https://maps.google.com/?q={lat},{lng}" if lat and lng else None
+    maps_link = f"https://maps.google.com/?q={lat},{lng}" if lat is not None and lng is not None else None
     text = _build_alert_text(user_name, profile.get("alertMessage"), maps_link, alert_type)
 
     results = []
