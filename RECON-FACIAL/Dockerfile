@@ -15,10 +15,6 @@ RUN pip install -r requirements.txt
 
 COPY main.py gesture.py best_emotion_model.keras ./
 
-RUN ls -l best_emotion_model.keras && sha256sum best_emotion_model.keras \
-    && pip list 2>/dev/null | grep -i -E "^(h5py|keras|tensorflow|numpy|ml-dtypes) " \
-    && python -c "import zipfile; z=zipfile.ZipFile('best_emotion_model.keras'); print(z.namelist()); print(z.read('metadata.json').decode())
-
 RUN useradd --create-home --uid 10001 app && chown -R app /app
 USER app
 
