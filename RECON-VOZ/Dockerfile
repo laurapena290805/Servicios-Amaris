@@ -20,4 +20,4 @@ RUN useradd --create-home --uid 10001 app && chown -R app /app
 USER app
 
 EXPOSE 8001
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "main_voice:app", "--host", "0.0.0.0", "--port", "8001"]
