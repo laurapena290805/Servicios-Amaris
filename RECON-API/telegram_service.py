@@ -3,6 +3,9 @@ import time
 import threading
 import requests
 
+BOT_TOKEN    = os.environ.get("TELEGRAM_BOT_TOKEN")
+BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME")
+
 _API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}" if BOT_TOKEN else None
 _configured = bool(BOT_TOKEN and BOT_USERNAME)
 
@@ -36,6 +39,7 @@ def send_message(chat_id: str, text: str) -> dict:
         return {"status": "failed", "error": data.get("description", "Error desconocido de Telegram")}
     except requests.RequestException as e:
         return {"status": "failed", "error": str(e)}
+
 
 def _handle_start(payload: str, chat_id: int):
     """payload viene como '<uid>_<contactId>'. Guarda el chat_id en Firestore."""
@@ -74,7 +78,7 @@ def _poll_loop():
                     if len(parts) == 2:
                         _handle_start(parts[1].strip(), chat_id)
         except requests.RequestException:
-            time.sleep(3)  
+            time.sleep(3)   
         except Exception as e:
             print(f"⚠  Error en el polling de Telegram: {e}")
             time.sleep(3)

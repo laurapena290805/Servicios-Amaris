@@ -1,30 +1,6 @@
-# firestore_service.py
-# ESTRUCTURA EN FIRESTORE:
-#
-# users/{uid}
-#   ├─ name: str
-#   ├─ email: str
-#   ├─ createdAt: timestamp
-#   └─ emergencyContacts/{contactId}   (subcolección)
-#        ├─ name: str
-#        ├─ phone: str        (formato E.164, ej. +573001234567)
-#        ├─ relationship: str
-#        ├─ channel: "sms" | "whatsapp"
-#        └─ createdAt: timestamp
-#
-# alerts/{alertId}
-#   ├─ userId: str
-#   ├─ userName: str
-#   ├─ timestamp: timestamp
-#   ├─ type: "gesture" | "manual"
-#   ├─ contactsNotified: [ {name, phone, channel, status} ]
-#   └─ emotionContext: dict | None   (emoción detectada en ese momento, opcional)
-#
 from datetime import datetime, timezone, timedelta
 from firebase_config import db
 
-
-# ── Perfiles de usuario ────────────────────────────────────────
 def create_user_profile(uid: str, name: str, email: str):
     """Crea (o sobreescribe) el documento de perfil de una usuaria recién registrada."""
     db.collection("users").document(uid).set({
@@ -47,13 +23,12 @@ def update_alert_message(uid: str, message: str):
     }, merge=True)
 
 
-# ── Contactos de emergencia ────────────────────────────────────
 def add_emergency_contact(uid: str, name: str, relationship: str):
     ref = db.collection("users").document(uid).collection("emergencyContacts").document()
     data = {
         "name": name,
         "relationship": relationship,
-        "telegramChatId": None,   
+        "telegramChatId": None,     
         "createdAt": datetime.now(timezone.utc),
     }
     ref.set(data)
@@ -89,7 +64,6 @@ def log_alert(uid: str, user_name: str, alert_type: str,
     return ref.id
 
 
-# ── Conversaciones del chat (historial por usuaria) ────────────
 def _conv_ref(uid: str, conv_id: str):
     return db.collection("users").document(uid).collection("conversations").document(conv_id)
 
