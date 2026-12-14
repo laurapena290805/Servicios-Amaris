@@ -14,6 +14,7 @@ ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").spl
 
 @asynccontextmanager
 async def lifespan(_app):
+    # Al arrancar: el bot de Telegram empieza a escuchar las activaciones de los contactos.
     telegram_service.start_polling_in_background()
     yield
 
@@ -26,6 +27,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ── Autenticación: verifica el ID token de Firebase Auth ─────────────────────
 def get_current_uid(authorization: Optional[str] = Header(None)) -> str:
     """Valida el header  Authorization: Bearer <idToken>  y devuelve el uid. 401 si falla."""
     if not authorization or not authorization.startswith("Bearer "):
@@ -35,9 +38,12 @@ def get_current_uid(authorization: Optional[str] = Header(None)) -> str:
     except Exception:
         raise HTTPException(status_code=401, detail="Token inválido o expirado")
 
+
+# ── Modelos de entrada ───────────────────────────────────────────────────────
 class AlertRequest(BaseModel):
-    lat: Optional[float] = None     
-    lng: Optional[float] = None     
+    lat: Optional[float] = None      # ubicación opcional, para incluir un enlace al mapa en la alerta
+    lng: Optional[float] = None      # (el frontend también manda "image", que aquí se ignora)
+    kind: Optional[str] = "sos"      # "sos" (botón rojo) o "crisis" (frases de riesgo suicida en el chat)
 
 
 class RegisterProfileRequest(BaseModel):
@@ -72,11 +78,15 @@ class NewConversationRequest(BaseModel):
 def health():
     return {"status": "ok", "service": "api"}
 
+
+# ── Registro de perfil (se llama justo después del signup en Firebase Auth) ──
 @app.post("/register")
 def register(req: RegisterProfileRequest, uid: str = Depends(get_current_uid)):
     fs.create_user_profile(uid, req.name, req.email)
     return {"status": "ok", "uid": uid}
 
+
+# ── Contactos de emergencia (requieren estar autenticado) ────────────────────
 @app.post("/contacts")
 def add_contact(req: EmergencyContactRequest, uid: str = Depends(get_current_uid)):
     contact = fs.add_emergency_contact(uid, req.name, req.relationship)
@@ -103,6 +113,8 @@ def remove_contact(contact_id: str, uid: str = Depends(get_current_uid)):
     fs.delete_emergency_contact(uid, contact_id)
     return {"status": "deleted"}
 
+
+# ── Historial de conversaciones ───────────────────────────────────────────
 @app.get("/conversations")
 def list_conversations(uid: str = Depends(get_current_uid)):
     return fs.list_conversations(uid)
@@ -138,6 +150,8 @@ def delete_conversation(conv_id: str, uid: str = Depends(get_current_uid)):
     fs.delete_conversation(uid, conv_id)
     return {"status": "deleted"}
 
+
+# ── Mensaje personalizado de alerta ───────────────────────────────────────
 @app.get("/profile")
 def get_profile(uid: str = Depends(get_current_uid)):
     return fs.get_user_profile(uid) or {}
@@ -148,12 +162,25 @@ def set_alert_message(req: AlertMessageRequest, uid: str = Depends(get_current_u
     fs.update_alert_message(uid, req.message)
     return {"status": "ok", "message": req.message}
 
+
+# ── Disparo manual de la alerta (botón "Necesito ayuda ahora" del frontend) ──
 @app.post("/alert/trigger")
 def trigger_alert_manual(req: AlertRequest, uid: str = Depends(get_current_uid)):
-    return _fire_emergency_alert(uid, alert_type="manual", lat=req.lat, lng=req.lng)
+    alert_type = "crisis" if req.kind == "crisis" else "manual"
+    return _fire_emergency_alert(uid, alert_type=alert_type, lat=req.lat, lng=req.lng)
 
 
-def _build_alert_text(user_name: str, custom_message: str, maps_link: str) -> str:
+def _build_alert_text(user_name: str, custom_message: str, maps_link: str,
+                      alert_type: str = "manual") -> str:
+    if alert_type == "crisis":
+        # No se incluye lo que escribió la usuaria: solo se avisa que necesita compañía.
+        text = (f"💜 AVISO DE ACOMPAÑAMIENTO\n\n{user_name} expresó que está pasando por un momento muy "
+                f"difícil emocionalmente y pidió que te avisáramos. Por favor comunícate con ella ahora "
+                f"(llámala o ve a verla). Si hay riesgo inmediato, llama a la Línea 123. "
+                f"También existe la Línea 106 de orientación en salud mental.")
+        if maps_link:
+            text += f"\n\nÚltima ubicación conocida: {maps_link}"
+        return text
     body = (custom_message or "").strip() or (
         f"{user_name} activó una señal de auxilio a través de la plataforma "
         f"y podría necesitar ayuda urgente. Por favor intenta contactarla ahora mismo."
@@ -176,7 +203,7 @@ def _fire_emergency_alert(uid: str, alert_type: str,
                 "reason": "No hay contactos de emergencia registrados"}
 
     maps_link = f"https://maps.google.com/?q={lat},{lng}" if lat and lng else None
-    text = _build_alert_text(user_name, profile.get("alertMessage"), maps_link)
+    text = _build_alert_text(user_name, profile.get("alertMessage"), maps_link, alert_type)
 
     results = []
     any_sent = False

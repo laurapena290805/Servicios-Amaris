@@ -3,6 +3,8 @@ import io
 import logging
 import os
 import threading
+import time
+from collections import defaultdict, deque
 from typing import Optional
 
 import cv2
@@ -22,6 +24,24 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.environ.get("MODEL_PATH", os.path.join(BASE_DIR, "best_emotion_model.keras"))
 ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 MAX_IMAGE_CHARS = int(os.environ.get("MAX_IMAGE_CHARS", "1500000"))
+CONF_MIN = float(os.environ.get("CONF_MIN", "0.60"))
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "90"))
+_hits = defaultdict(deque)     
+
+
+def too_many_requests(key: str) -> bool:
+    """Ventana deslizante de 60 s en memoria (suficiente para un solo contenedor)."""
+    now = time.monotonic()
+    q = _hits[key]
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= RATE_LIMIT_PER_MIN:
+        return True
+    q.append(now)
+    if len(_hits) > 5000:         
+        for k in [k for k, v in _hits.items() if not v or now - v[-1] > 60]:
+            _hits.pop(k, None)
+    return False
 
 EMOTIONS = ["angry", "fear", "happy", "sad", "surprise"]
 IMG_SIZE = 48
@@ -43,7 +63,7 @@ try:
         static_image_mode=True, max_num_hands=1,
         min_detection_confidence=0.6, min_tracking_confidence=0.5,
     )
-except Exception as e:     
+except Exception as e:    
     log.warning("MediaPipe no pudo inicializar (%s). El gesto de auxilio queda desactivado.", e)
 
 tracker = GestureTracker()
@@ -87,8 +107,8 @@ def detect_gesture(bgr: np.ndarray):
 
 
 class PredictRequest(BaseModel):
-    image: str                      
-    session: Optional[str] = None   
+    image: str                       # base64
+    session: Optional[str] = None    # identifica a la usuaria para el gesto de dos pasos
 
 
 @app.get("/health")
@@ -103,6 +123,10 @@ def health():
 
 @app.post("/predict")
 def predict(req: PredictRequest, request: Request):
+    client = request.client.host if request.client else "desconocido"
+    key = (req.session or "")[:64] or f"ip:{client}"
+    if too_many_requests(key):
+        raise HTTPException(status_code=429, detail="Demasiadas peticiones; espera un momento")
     if len(req.image) > MAX_IMAGE_CHARS:
         raise HTTPException(status_code=413, detail="La imagen es demasiado grande")
     try:
@@ -114,11 +138,13 @@ def predict(req: PredictRequest, request: Request):
         result = predict_emotion(bgr)
         gesture = detect_gesture(bgr)
 
-    client = request.client.host if request.client else "desconocido"
-    key = (req.session or "")[:64] or f"ip:{client}"
     signal_detected = tracker.update(key, gesture) if gesture else False
 
     response = result or {"emotion": None, "confidence": 0, "all_probs": {}}
+    if response["emotion"] and response["confidence"] < CONF_MIN:
+        response["candidate"] = response["emotion"]
+        response["emotion"] = None
+        response["low_confidence"] = True
     response["gesture"] = gesture
     response["signal_detected"] = signal_detected
     return response
